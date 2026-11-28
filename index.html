@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>MKMagicLooper</title>
+<style>
+:root {
+  --bg: #0b0c10; --panel: #14161d; --panel2: #1a1d26; --border: #262a36;
+  --text: #e6e8ef; --muted: #8b91a3;
+  --accent: #8b5cf6;
+  --accent-rgb: 139, 92, 246;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  font-family: -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 14px; }
+body { display: flex; flex-direction: column; }
+.topbar { display: flex; align-items: center; gap: 16px; padding: 10px 18px;
+  background: #0f1116; border-bottom: 1px solid var(--border); }
+.brand { font-weight: 700; font-size: 18px; letter-spacing: .5px; }
+.file-info { flex: 1; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button { background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+  padding: 7px 14px; border-radius: 6px; cursor: pointer; font: inherit; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button:disabled, input:disabled, select:disabled { opacity: .4; cursor: default; }
+input[type=number], input[type=text], select { background: #0d0f14; color: var(--text);
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font: inherit; min-width: 0; }
+input[type=number] { width: 90px; }
+input[type=text] { flex: 1; }
+input[type=range] { flex: 1; accent-color: var(--accent); }
+.workspace { flex: 1; display: flex; flex-direction: column; padding: 14px 18px; gap: 12px; overflow: auto; }
+.wave-wrap { position: relative; height: 270px; min-height: 200px; background: #08090c;
+  border: 1px solid var(--border); border-radius: 8px; overflow: hidden; flex-shrink: 0; }
+.wave-wrap.dragging { border-color: var(--accent); box-shadow: inset 0 0 0 2px rgba(var(--accent-rgb), .4); }
+.wave-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.drop-hint { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; text-align: center; font-size: 20px; color: var(--muted); pointer-events: none; line-height: 1.6; }
+.drop-hint small { font-size: 12px; }
+.transport { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.transport .time { font-variant-numeric: tabular-nums; color: var(--accent); }
+.transport .hint { color: var(--muted); font-size: 12px; margin-left: auto; }
+.check { display: flex; align-items: center; gap: 6px; }
+.panels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+.panel h3 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--accent); }
+.row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.row label { color: var(--muted); min-width: 52px; }
+.info { color: var(--muted); font-size: 12px; min-height: 16px; }
+.info.error { color: #ff6b6b; }
+.slices { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 10px; }
+.slice-chip { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 10px; font-size: 12px; }
+.slice-chip span:first-child { font-weight: 600; color: var(--accent); }
+.slice-chip span:last-child { color: var(--muted); }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand"><span>MKMagicLooper</span></div>
+    <div class="file-info" id="fileInfo">No loop loaded</div>
+    <button id="btnImport" class="primary">Import Loop</button>
+    <input type="file" id="fileInput" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aif,.aiff" hidden>
+  </div>
+
+  <div class="workspace">
+    <div class="wave-wrap" id="dropzone">
+      <canvas id="wave"></canvas>
+      <canvas id="overlay"></canvas>
+      <div class="drop-hint" id="dropHint">Drag &amp; drop a loop here<br><small>or click “Import Loop” · WAV · MP3 · FLAC · OGG · M4A</small></div>
+    </div>
+
+    <div class="transport">
+      <button id="btnPlay" class="needs-audio" disabled>▶ Play</button>
+      <button id="btnStop" class="needs-audio" disabled>■ Stop</button>
+      <label class="check"><input type="checkbox" id="chkLoop" checked> Loop</label>
+      <span class="time" id="timeDisplay">0:00.00 / 0:00.00</span>
+      <span class="hint">Space = play/stop · Click waveform = add slice marker · Right-click marker = remove</span>
+    </div>
+
+    <div class="panels">
+      <div class="panel">
+        <h3>Tempo &amp; Length</h3>
+        <div class="row">
+          <label>BPM</label>
+          <input type="number" id="bpm" class="needs-audio" min="20" max="400" step="any" value="120" disabled>
+          <button id="btnDetect" class="needs-audio" disabled>Detect</button>
+          <button id="btnHalf" class="needs-audio" disabled>÷2</button>
+          <button id="btnDouble" class="needs-audio" disabled>×2</button>
+        </div>
+        <div class="row">
+          <label>Bars</label>
+          <input type="number" id="bars" class="needs-audio" min="0.01" step="any" value="0" disabled>
+          <label>Beats / bar</label>
+          <input type="number" id="bpb" class="needs-audio" min="1" max="16" step="1" value="4" disabled>
+        </div>
+        <div class="info" id="tempoInfo">—</div>
+      </div>
+
+      <div class="panel">
+        <h3>Slice</h3>
+        <div class="row">
+          <label>Mode</label>
+          <select id="sliceMode" class="needs-audio" disabled>
+            <option value="grid">Grid (by tempo)</option>
+            <option value="transient">Transients (auto)</option>
+            <option value="manual">Manual</option>
+          </select>
+          <button id="btnClear" class="needs-audio" disabled>Clear slices</button>
+        </div>
+        <div class="row" id="gridRow">
+          <label>Division</label>
+          <select id="gridDiv" class="needs-audio" disabled>
+            <option value="4">1/4</option>
+            <option value="8" selected>1/8</option>
+            <option value="16">1/16</option>
+            <option value="32">1/32</option>
+          </select>
+        </div>
+        <div class="row" id="sensRow" style="display:none">
+          <label>Sensitivity</label>
+          <input type="range" id="sensitivity" class="needs-audio" min="0" max="100" value="60" disabled>
+          <span id="sensVal">60</span>
+        </div>
+        <div class="info" id="manualHint" style="display:none">Click on the waveform to add markers.</div>
+        <div class="info" id="sliceInfo">0 slices</div>
+      </div>
+
+      <div class="panel">
+        <h3>Export</h3>
+        <div class="row">
+          <label>Format</label>
+          <select id="expFormat" class="needs-audio" disabled>
+            <option value="wav">WAV</option>
+            <option value="sfz">SFZ (+ WAV samples)</option>
+            <option value="sf2">SF2 (SoundFont)</option>
+          </select>
+          <label>Content</label>
+          <select id="expWhat" class="needs-audio" disabled>
+            <option value="slices">Slices</option>
+            <option value="loop">Whole loop</option>
+          </select>
+        </div>
+        <div class="row">
+          <label>Name</label>
+          <input type="text" id="expName" class="needs-audio" value="" disabled>
+        </div>
+        <div class="row">
+          <label>First key</label>
+          <input type="number" id="firstKey" class="needs-audio" min="0" max="127" value="36" disabled>
+          <span class="info" id="keyName">C2</span>
+          <button id="btnExport" class="primary needs-audio" disabled>Export</button>
+        </div>
+        <div class="info" id="status"></div>
+      </div>
+    </div>
+
+    <div class="slices" id="sliceList"></div>
+  </div>
+
+<script>
+const { ipcRenderer } = require('electron');
+
+/* ===================== ANALYSIS ===================== */
+(function () {
+  function toMono(buffer) {
+    const n = buffer.length, ch = buffer.numberOfChannels;
+    const out = new Float32Array(n);
+    for (let c = 0; c < ch; c++) {
+      const d = buffer.getChannelData(c);
+      for (let i = 0; i < n; i++) out[i] += d[i] / ch;
+    }
+    return out;
+  }
+
+  function onsetEnvelope(mono, sr, hop, win) {
+    const frames = Math.max(0, Math.floor((mono.length - win) / hop));
+    const flux = new Float32Array(frames);
+    let prev = 0;
+    for (let f = 0; f < frames; f++) {
+      const off = f * hop;
+      let s = 0;
+      for (let i = 0; i < win; i++) { const v = mono[off + i]; s += v * v; }
+      const l = Math.log(1 + 10000 * (s / win));
+      flux[f] = f > 0 ? Math.max(0, l - prev) : 0;
+      prev = l;
+    }
+    return { flux, rate: sr / hop };
+  }
+
+  function autocorr(env, rate) {
+    const n = env.length;
+    if (n < 16) return new Float32Array(2);
+    let mean = 0;
+    for (let i = 0; i < n; i++) mean += env[i];
+    mean /= n;
+    const x = new Float32Array(n);
+    let zero = 0;
+    for (let i = 0; i < n; i++) { x[i] = env[i] - mean; zero += x[i] * x[i]; }
+    const maxLag = Math.min(n - 2, Math.ceil(rate * 4));
+    const ac = new Float32Array(maxLag + 2);
+    if (zero <= 0) return ac;
+    const norm = zero / n;
+    for (let lag = 0; lag <= maxLag; lag++) {
+      let s = 0;
+      for (let i = 0; i + lag < n; i++) s += x[i] * x[i + lag];
+      ac[lag] = (s / (n - lag)) / norm;
+    }
+    return ac;
+  }
+
+  function acAt(ac, lag) {
+    if (lag <= 0 || lag >= ac.length - 1) return 0;
+    const i = Math.floor(lag), f = lag - i;
+    return ac[i] * (1 - f) + ac[i + 1] * f;
+  }
+
+  function detectTempo(mono, sr, duration, bpb) {
+    const { flux, rate } = onsetEnvelope(mono, sr, 512, 1024);
+    const ac = autocorr(flux, rate);
+    const weight = (bpm) => (bpm >= 90 && bpm <= 150) ? 1 : 0.85;
+    const score = (bpm) =>
+      (acAt(ac, rate * 60 / bpm) + 0.5 * acAt(ac, rate * 120 / bpm) + 0.25 * acAt(ac, rate * 240 / bpm)) * weight(bpm);
+
+    let best = null;
+    for (let bars = 1; bars <= 64; bars++) {
+      const bpm = bars * bpb * 60 / duration;
+      if (bpm < 70 || bpm > 180) continue;
+      const pow2 = (bars & (bars - 1)) === 0 ? 1 : 0.9;
+      const s = score(bpm) * pow2;
+      if (!best || s > best.s) best = { bpm, s };
+    }
+    if (!best) {
+      let bb = 120, bs = -Infinity;
+      for (let bpm = 70; bpm <= 180; bpm += 0.25) {
+        const s = score(bpm);
+        if (s > bs) { bs = s; bb = bpm; }
+      }
+      best = { bpm: bb };
+    }
+    return { bpm: Math.round(best.bpm * 100) / 100 };
+  }
+
+  function detectTransients(mono, sr, sensitivity) {
+    const hop = 256, win = 512;
+    const { flux, rate } = onsetEnvelope(mono, sr, hop, win);
+    const n = flux.length;
+    if (n < 3) return [];
+    let mean = 0;
+    for (let i = 0; i < n; i++) mean += flux[i];
+    mean /= n;
+    let v = 0;
+    for (let i = 0; i < n; i++) v += (flux[i] - mean) * (flux[i] - mean);
+    const std = Math.sqrt(v / n);
+    const k = 4 - (Math.max(0, Math.min(100, sensitivity)) / 100) * 3.5;
+    const thr = mean + k * std;
+    const minGap = Math.max(1, Math.round(0.05 * rate));
+    const out = [];
+    let last = -minGap;
+    for (let i = 1; i < n - 1; i++) {
+      if (flux[i] > thr && flux[i] >= flux[i - 1] && flux[i] > flux[i + 1] && i - last >= minGap) {
+        const pos = i * hop + hop;
+        if (pos > sr * 0.005) out.push(pos);
+        last = i;
+      }
+    }
+    return out;
+  }
+
+  window.Analysis = { toMono, detectTempo, detectTransients };
+})();
+
+/* ===================== EXPORTERS ===================== */
+(function () {
+  function sliceChannels(buffer, start, end) {
+    const chans = [];
+    for (let c = 0; c < buffer.numberOfChannels; c++) chans.push(buffer.getChannelData(c).subarray(start, end));
+    return chans;
+  }
+
+  function encodeWav(chans, sampleRate) {
+    const nCh = chans.length, len = chans[0].length;
+    const bytes = len * nCh * 2;
+    const ab = new ArrayBuffer(44 + bytes);
+    const v = new DataView(ab);
+    const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + bytes, true); w(8, 'WAVE'); w(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, nCh, true);
+    v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * nCh * 2, true);
+    v.setUint16(32, nCh * 2, true); v.setUint16(34, 16, true);
+    w(36, 'data'); v.setUint32(40, bytes, true);
+    let o = 44;
+    for (let i = 0; i < len; i++) {
+      for (let c = 0; c < nCh; c++) {
+        const s = Math.max(-1, Math.min(1, chans[c][i]));
+        v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+        o += 2;
+      }
+    }
+    return new Uint8Array(ab);
+  }
+
+  function buildSfz(name, parts) {
+    let t = `// ${name} - exported by MKMagicLooper\n<control>\ndefault_path=Samples/\n\n<group>\nloop_mode=one_shot\n\n`;
+    for (const p of parts) {
+      t += `<region> sample=${p.file} lokey=${p.lo} hikey=${p.hi} pitch_keycenter=${p.key}\n`;
+    }
+    return t;
+  }
+
+  class W {
+    constructor() { this.a = []; }
+    u8(v) { this.a.push(v & 255); }
+    u16(v) { this.a.push(v & 255, (v >> 8) & 255); }
+    i16(v) { this.u16(v & 0xffff); }
+    u32(v) { this.a.push(v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255); }
+    str(s, len) {
+      for (let i = 0; i < len; i++) this.a.push(i < s.length && i < len - 1 ? (s.charCodeAt(i) & 0x7f) : 0);
+    }
+    bytes() { return new Uint8Array(this.a); }
+  }
+
+  function zstr(s) {
+    const b = [];
+    for (let i = 0; i < s.length; i++) b.push(s.charCodeAt(i) & 0x7f);
+    b.push(0);
+    if (b.length & 1) b.push(0);
+    return new Uint8Array(b);
+  }
+
+  function chunk(id, data) {
+    const pad = data.length & 1;
+    const out = new Uint8Array(8 + data.length + pad);
+    const dv = new DataView(out.buffer);
+    for (let i = 0; i < 4; i++) out[i] = id.charCodeAt(i);
+    dv.setUint32(4, data.length, true);
+    out.set(data, 8);
+    return out;
+  }
+
+  function container(id, type, parts) {
+    const total = 4 + parts.reduce((a, p) => a + p.length, 0);
+    const data = new Uint8Array(total);
+    for (let i = 0; i < 4; i++) data[i] = type.charCodeAt(i);
+    let o = 4;
+    for (const p of parts) { data.set(p, o); o += p.length; }
+    return chunk(id, data);
+  }
+
+  function buildSf2(bankName, zones) {
+    const PAD = 46;
+    let total = 0;
+    for (const z of zones) total += z.data.length + PAD;
+    const smpl = new Int16Array(total);
+    const starts = [];
+    let pos = 0;
+    for (const z of zones) {
+      starts.push(pos);
+      for (let i = 0; i < z.data.length; i++) {
+        smpl[pos + i] = Math.max(-32768, Math.min(32767, Math.round(z.data[i] * 32767)));
+      }
+      pos += z.data.length + PAD;
+    }
+
+    const ifil = new W(); ifil.u16(2); ifil.u16(1);
+    const info = container('LIST', 'INFO', [
+      chunk('ifil', ifil.bytes()),
+      chunk('isng', zstr('EMU8000')),
+      chunk('INAM', zstr(bankName.slice(0, 40))),
+      chunk('ISFT', zstr('MKMagicLooper'))
+    ]);
+    const sdta = container('LIST', 'sdta', [chunk('smpl', new Uint8Array(smpl.buffer))]);
+
+    const n = zones.length;
+    const phdr = new W();
+    phdr.str(bankName, 20); phdr.u16(0); phdr.u16(0); phdr.u16(0); phdr.u32(0); phdr.u32(0); phdr.u32(0);
+    phdr.str('EOP', 20); phdr.u16(0); phdr.u16(0); phdr.u16(1); phdr.u32(0); phdr.u32(0); phdr.u32(0);
+
+    const pbag = new W();
+    pbag.u16(0); pbag.u16(0);
+    pbag.u16(1); pbag.u16(0);
+
+    const pmod = new W();
+    for (let i = 0; i < 10; i++) pmod.u8(0);
+
+    const pgen = new W();
+    pgen.u16(41); pgen.u16(0);
+    pgen.u16(0); pgen.u16(0);
+
+    const inst = new W();
+    inst.str(bankName, 20); inst.u16(0);
+    inst.str('EOI', 20); inst.u16(n);
+
+    const ibag = new W();
+    for (let k = 0; k < n; k++) { ibag.u16(k * 3); ibag.u16(0); }
+    ibag.u16(n * 3); ibag.u16(0);
+
+    const imod = new W();
+    for (let i = 0; i < 10; i++) imod.u8(0);
+
+    const igen = new W();
+    zones.forEach((z, k) => {
+      igen.u16(43); igen.u8(z.lo); igen.u8(z.hi);
+      igen.u16(38); igen.i16(3600);
+      igen.u16(53); igen.u16(k);
+    });
+    igen.u16(0); igen.u16(0);
+
+    const shdr = new W();
+    zones.forEach((z, k) => {
+      const start = starts[k], end = start + z.data.length;
+      shdr.str(z.name, 20);
+      shdr.u32(start); shdr.u32(end); shdr.u32(start); shdr.u32(end);
+      shdr.u32(z.rate); shdr.u8(z.key); shdr.u8(0); shdr.u16(0); shdr.u16(1);
+    });
+    shdr.str('EOS', 20);
+    for (let i = 0; i < 26; i++) shdr.u8(0);
+
+    const pdta = container('LIST', 'pdta', [
+      chunk('phdr', phdr.bytes()), chunk('pbag', pbag.bytes()), chunk('pmod', pmod.bytes()),
+      chunk('pgen', pgen.bytes()), chunk('inst', inst.bytes()), chunk('ibag', ibag.bytes()),
+      chunk('imod', imod.bytes()), chunk('igen', igen.bytes()), chunk('shdr', shdr.bytes())
+    ]);
+
+    return container('RIFF', 'sfbk', [info, sdta, pdta]);
+  }
+
+  window.Exporters = { sliceChannels, encodeWav, buildSfz, buildSf2 };
+})();
+
+/* ===================== APP ===================== */
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const els = {};
+  ['wave', 'overlay', 'dropzone', 'dropHint', 'fileInput', 'btnImport', 'fileInfo',
+   'btnPlay', 'btnStop', 'chkLoop', 'timeDisplay', 'bpm', 'bars', 'bpb', 'btnDetect', 'btnHalf',
+   'btnDouble', 'tempoInfo', 'sliceMode', 'gridDiv', 'sensitivity', 'sensVal', 'btnClear',
+   'gridRow', 'sensRow', 'manualHint', 'sliceInfo', 'expFormat', 'expWhat', 'expName', 'firstKey',
+   'keyName', 'btnExport', 'status', 'sliceList'].forEach((id) => (els[id] = $(id)));
+
+  const api = {
+    saveFile: (opts) => ipcRenderer.invoke('save-file', opts),
+    saveFolder: (opts) => ipcRenderer.invoke('save-folder', opts)
+  };
+  const state = {
+    ctx: null, buffer: null, mono: null, name: '', bpm: 120, bpb: 4,
+    markers: [], peaks: null, source: null, startedAt: 0, region: null
+  };
+  const ACCENT = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#8b5cf6';
+  const ACCENT_RGB = getComputedStyle(document.documentElement).getPropertyValue('--accent-rgb').trim() || '139, 92, 246';
+  const NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+  const clampInt = (v, lo, hi, def) => {
+    const n = parseInt(v, 10);
+    return isNaN(n) ? def : Math.max(lo, Math.min(hi, n));
+  };
+  const noteName = (n) => NOTES[n % 12] + (Math.floor(n / 12) - 1);
+  const fmtTime = (s) => {
+    const m = Math.floor(s / 60);
+    return m + ':' + (s - m * 60).toFixed(2).padStart(5, '0');
+  };
+  const safeName = (s) => s.replace(/[^\w\-. ]+/g, '_').trim() || 'loop';
+  const setStatus = (msg, isErr) => {
+    els.status.textContent = msg;
+    els.status.classList.toggle('error', !!isErr);
+  };
+  const setEnabled = (on) => document.querySelectorAll('.needs-audio').forEach((e) => (e.disabled = !on));
+
+  function peekWavRate(ab) {
+    try {
+      const dv = new DataView(ab);
+      if (dv.getUint32(0, false) !== 0x52494646) return null;
+      let o = 12;
+      while (o + 8 <= dv.byteLength) {
+        const id = dv.getUint32(o, false), size = dv.getUint32(o + 4, true);
+        if (id === 0x666d7420) return dv.getUint32(o + 12, true);
+        o += 8 + size + (size & 1);
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  function getCtx(rate) {
+    if (state.ctx && (!rate || state.ctx.sampleRate === rate)) return state.ctx;
+    if (state.ctx) { stopPlayback(); state.ctx.close().catch(() => {}); }
+    try { state.ctx = rate ? new AudioContext({ sampleRate: rate }) : new AudioContext(); }
+    catch (e) { state.ctx = new AudioContext(); }
+    return state.ctx;
+  }
+
+  async function loadFile(file) {
+    if (!file) return;
+    setStatus('Loading ' + file.name + ' ...');
+    try {
+      const ab = await file.arrayBuffer();
+      const ctx = getCtx(peekWavRate(ab));
+      const buffer = await ctx.decodeAudioData(ab);
+      stopPlayback();
+      state.buffer = buffer;
+      state.mono = Analysis.toMono(buffer);
+      state.name = file.name.replace(/\.[^.]+$/, '');
+      state.markers = [];
+      state.peaks = null;
+      els.dropHint.style.display = 'none';
+      els.expName.value = state.name;
+      els.fileInfo.textContent =
+        `${file.name} · ${buffer.duration.toFixed(2)} s · ${buffer.sampleRate} Hz · ${buffer.numberOfChannels} ch`;
+      setEnabled(true);
+      updateModeUI();
+      await detectTempo();
+      applySlice();
+    } catch (err) {
+      setStatus('Could not decode this file: ' + err.message, true);
+    }
+  }
+
+  els.btnImport.addEventListener('click', () => els.fileInput.click());
+  els.fileInput.addEventListener('change', () => { loadFile(els.fileInput.files[0]); els.fileInput.value = ''; });
+  document.addEventListener('dragover', (e) => { e.preventDefault(); els.dropzone.classList.add('dragging'); });
+  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) els.dropzone.classList.remove('dragging'); });
+  document.addEventListener('drop', (e) => {
+    e.preventDefault();
+    els.dropzone.classList.remove('dragging');
+    if (e.dataTransfer.files.length) loadFile(e.dataTransfer.files[0]);
+  });
+
+  async function detectTempo() {
+    if (!state.buffer) return;
+    setStatus('Detecting tempo ...');
+    await new Promise((r) => setTimeout(r, 20));
+    const bpb = clampInt(els.bpb.value, 1, 16, 4);
+    const res = Analysis.detectTempo(state.mono, state.buffer.sampleRate, state.buffer.duration, bpb);
+    setBpm(res.bpm);
+    setStatus(`Detected ${res.bpm.toFixed(2)} BPM. You can edit BPM or bars manually.`);
+  }
+
+  function setBpm(bpm) {
+    if (!state.buffer || !isFinite(bpm) || bpm < 20 || bpm > 400) return;
+    state.bpb = clampInt(els.bpb.value, 1, 16, 4);
+    state.bpm = bpm;
+    const bars = state.buffer.duration * bpm / 60 / state.bpb;
+    els.bpm.value = bpm.toFixed(2);
+    els.bars.value = bars.toFixed(2);
+    els.tempoInfo.textContent = `Length ${state.buffer.duration.toFixed(3)} s · ${(bars * state.bpb).toFixed(2)} beats`;
+    if (els.sliceMode.value === 'grid') applySlice(); else draw();
+  }
+
+  els.btnDetect.addEventListener('click', detectTempo);
+  els.btnHalf.addEventListener('click', () => setBpm(state.bpm / 2));
+  els.btnDouble.addEventListener('click', () => setBpm(state.bpm * 2));
+  els.bpm.addEventListener('change', () => setBpm(parseFloat(els.bpm.value)));
+  els.bpb.addEventListener('change', () => setBpm(state.bpm));
+  els.bars.addEventListener('change', () => {
+    const bars = parseFloat(els.bars.value);
+    if (!state.buffer || !(bars > 0)) return;
+    const bpb = clampInt(els.bpb.value, 1, 16, 4);
+    setBpm(bars * bpb * 60 / state.buffer.duration);
+  });
+
+  function updateModeUI() {
+    const m = els.sliceMode.value;
+    els.gridRow.style.display = m === 'grid' ? '' : 'none';
+    els.sensRow.style.display = m === 'transient' ? '' : 'none';
+    els.manualHint.style.display = m === 'manual' ? '' : 'none';
+  }
+
+  function applySlice() {
+    if (!state.buffer) return;
+    const mode = els.sliceMode.value;
+    const len = state.buffer.length, sr = state.buffer.sampleRate;
+    if (mode === 'grid') {
+      const div = parseInt(els.gridDiv.value, 10);
+      const step = sr * 60 / state.bpm * 4 / div;
+      const m = [];
+      if (step >= 64) for (let i = 1; i * step < len - 64; i++) m.push(Math.round(i * step));
+      state.markers = m;
+    } else if (mode === 'transient') {
+      state.markers = Analysis.detectTransients(state.mono, sr, parseInt(els.sensitivity.value, 10));
+    }
+    refreshSlices();
+  }
+
+  function getSlices() {
+    if (!state.buffer) return [];
+    const len = state.buffer.length;
+    const m = [...new Set(state.markers.filter((p) => p > 0 && p < len))].sort((a, b) => a - b);
+    const pts = [0, ...m, len];
+    const out = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (pts[i + 1] - pts[i] >= 32) out.push({ start: pts[i], end: pts[i + 1] });
+    }
+    return out;
+  }
+
+  function refreshSlices() {
+    const slices = getSlices();
+    els.sliceInfo.textContent = `${slices.length} slice${slices.length === 1 ? '' : 's'}`;
+    renderSliceList(slices);
+    draw();
+  }
+
+  function renderSliceList(slices) {
+    const first = clampInt(els.firstKey.value, 0, 127, 36);
+    const sr = state.buffer.sampleRate;
+    els.sliceList.textContent = '';
+    slices.forEach((s, i) => {
+      const b = document.createElement('button');
+      b.className = 'slice-chip';
+      const a = document.createElement('span');
+      a.textContent = '#' + String(i + 1).padStart(2, '0') + (first + i <= 127 ? ' · ' + noteName(first + i) : '');
+      const d = document.createElement('span');
+      d.textContent = ((s.end - s.start) / sr).toFixed(3) + ' s  ▶';
+      b.append(a, d);
+      b.addEventListener('click', () => startPlayback(s));
+      els.sliceList.appendChild(b);
+    });
+  }
+
+  els.sliceMode.addEventListener('change', () => { updateModeUI(); applySlice(); });
+  els.gridDiv.addEventListener('change', applySlice);
+  els.sensitivity.addEventListener('input', () => (els.sensVal.textContent = els.sensitivity.value));
+  els.sensitivity.addEventListener('change', applySlice);
+  els.btnClear.addEventListener('click', () => { state.markers = []; refreshSlices(); });
+  els.firstKey.addEventListener('input', () => {
+    els.keyName.textContent = noteName(clampInt(els.firstKey.value, 0, 127, 36));
+    if (state.buffer) renderSliceList(getSlices());
+  });
+
+  els.overlay.addEventListener('click', (e) => {
+    if (!state.buffer) return;
+    const rect = els.overlay.getBoundingClientRect();
+    const len = state.buffer.length;
+    const sample = Math.round((e.clientX - rect.left) / rect.width * len);
+    const tol = 6 / rect.width * len;
+    if (state.markers.some((m) => Math.abs(m - sample) < tol)) return;
+    state.markers.push(sample);
+    els.sliceMode.value = 'manual';
+    updateModeUI();
+    refreshSlices();
+  });
+
+  els.overlay.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if (!state.buffer) return;
+    const rect = els.overlay.getBoundingClientRect();
+    const len = state.buffer.length;
+    const sample = (e.clientX - rect.left) / rect.width * len;
+    const tol = 8 / rect.width * len;
+    let idx = -1, best = Infinity;
+    state.markers.forEach((m, i) => {
+      const d = Math.abs(m - sample);
+      if (d < tol && d < best) { best = d; idx = i; }
+    });
+    if (idx >= 0) {
+      state.markers.splice(idx, 1);
+      els.sliceMode.value = 'manual';
+      updateModeUI();
+      refreshSlices();
+    }
+  });
+
+  function computePeaks(cols) {
+    const mono = state.mono, len = mono.length;
+    const min = new Float32Array(cols), max = new Float32Array(cols);
+    for (let x = 0; x < cols; x++) {
+      const a = Math.floor(x * len / cols), b = Math.max(a + 1, Math.floor((x + 1) * len / cols));
+      let mn = 1, mx = -1;
+      for (let i = a; i < b && i < len; i++) { const v = mono[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+      min[x] = mn; max[x] = mx;
+    }
+    return { cols, min, max };
+  }
+
+  function draw() {
+    const c = els.wave, w = c.clientWidth, h = c.clientHeight;
+    const dpr = window.devicePixelRatio || 1;
+    const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
+    if (c.width !== pw || c.height !== ph) {
+      c.width = pw; c.height = ph;
+      els.overlay.width = pw; els.overlay.height = ph;
+      state.peaks = null;
+    }
+    const g = c.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#08090c';
+    g.fillRect(0, 0, w, h);
+    const buf = state.buffer;
+    if (!buf) return;
+    const len = buf.length, sr = buf.sampleRate;
+    const X = (s) => s / len * w;
+
+    const m = [...new Set(state.markers.filter((p) => p > 0 && p < len))].sort((a, b) => a - b);
+    const pts = [0, ...m, len];
+    g.fillStyle = `rgba(${ACCENT_RGB}, 0.08)`;
+    for (let i = 0; i < pts.length - 1; i += 2) g.fillRect(X(pts[i]), 0, X(pts[i + 1]) - X(pts[i]), h);
+
+    const beatPx = X(sr * 60 / state.bpm);
+    if (beatPx >= 4) {
+      g.font = '11px sans-serif';
+      for (let b = 0; b * beatPx < w; b++) {
+        const x = Math.round(b * beatPx) + 0.5;
+        const isBar = b % state.bpb === 0;
+        g.strokeStyle = isBar ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.07)';
+        g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
+        if (isBar) { g.fillStyle = 'rgba(255,255,255,0.45)'; g.fillText(String(b / state.bpb + 1), x + 4, 13); }
+      }
+    }
+
+    const cols = Math.max(1, Math.floor(w));
+    if (!state.peaks || state.peaks.cols !== cols) state.peaks = computePeaks(cols);
+    const mid = h / 2, amp = h / 2 * 0.9;
+    g.fillStyle = ACCENT;
+    for (let x = 0; x < cols; x++) {
+      const top = mid - state.peaks.max[x] * amp;
+      const hh = Math.max(1, (state.peaks.max[x] - state.peaks.min[x]) * amp);
+      g.fillRect(x, top, 1, hh);
+    }
+
+    g.font = '11px sans-serif';
+    for (let i = 0; i < pts.length - 1; i++) {
+      g.fillStyle = 'rgba(255,255,255,0.7)';
+      g.fillText(String(i + 1), X(pts[i]) + 5, h - 8);
+    }
+    g.strokeStyle = '#ffb454';
+    g.fillStyle = '#ffb454';
+    g.lineWidth = 1.5;
+    m.forEach((p) => {
+      const x = Math.round(X(p)) + 0.5;
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
+      g.beginPath(); g.moveTo(x - 5, 0); g.lineTo(x + 5, 0); g.lineTo(x, 8); g.closePath(); g.fill();
+    });
+    g.lineWidth = 1;
+    drawPlayhead();
+  }
+
+  function currentSample() {
+    if (!state.source || !state.buffer) return null;
+    const sr = state.buffer.sampleRate, len = state.buffer.length;
+    const el = state.ctx.currentTime - state.startedAt;
+    if (state.region) return Math.min(state.region.end, state.region.start + el * sr);
+    let p = el * sr;
+    if (els.chkLoop.checked) p %= len;
+    return Math.min(p, len);
+  }
+
+  function drawPlayhead() {
+    const o = els.overlay, g = o.getContext('2d');
+    const w = o.clientWidth, h = o.clientHeight, dpr = window.devicePixelRatio || 1;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    if (!state.buffer) return;
+    const dur = state.buffer.duration;
+    const p = currentSample();
+    if (p == null) { els.timeDisplay.textContent = `0:00.00 / ${fmtTime(dur)}`; return; }
+    const x = Math.round(p / state.buffer.length * w) + 0.5;
+    g.strokeStyle = '#ffffff';
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
+    els.timeDisplay.textContent = `${fmtTime(p / state.buffer.sampleRate)} / ${fmtTime(dur)}`;
+  }
+
+  new ResizeObserver(() => draw()).observe(els.dropzone);
+
+  function startPlayback(region) {
+    if (!state.buffer) return;
+    stopPlayback();
+    const ctx = getCtx(state.buffer.sampleRate);
+    if (ctx.state === 'suspended') ctx.resume();
+    const src = ctx.createBufferSource();
+    src.buffer = state.buffer;
+    src.connect(ctx.destination);
+    const sr = state.buffer.sampleRate;
+    if (region) {
+      src.start(0, region.start / sr, (region.end - region.start) / sr);
+      state.region = region;
+    } else {
+      src.loop = els.chkLoop.checked;
+      src.start(0);
+      state.region = null;
+    }
+    state.startedAt = ctx.currentTime;
+    state.source = src;
+    src.onended = () => {
+      if (state.source === src) { state.source = null; drawPlayhead(); updatePlayButton(); }
+    };
+    updatePlayButton();
+    requestAnimationFrame(tick);
+  }
+
+  function tick() {
+    drawPlayhead();
+    if (state.source) requestAnimationFrame(tick);
+  }
+
+  function stopPlayback() {
+    if (state.source) {
+      const s = state.source;
+      state.source = null;
+      try { s.onended = null; s.stop(); } catch (e) { /* ignore */ }
+    }
+    drawPlayhead();
+    updatePlayButton();
+  }
+
+  function updatePlayButton() { els.btnPlay.textContent = state.source ? '⏸ Restart' : '▶ Play'; }
+  function togglePlay() { if (state.source) stopPlayback(); else startPlayback(null); }
+
+  els.btnPlay.addEventListener('click', () => startPlayback(null));
+  els.btnStop.addEventListener('click', stopPlayback);
+  els.chkLoop.addEventListener('change', () => { if (state.source && !state.region) state.source.loop = els.chkLoop.checked; });
+  document.addEventListener('keydown', (e) => {
+    const tag = document.activeElement && document.activeElement.tagName;
+    if (e.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(tag) && state.buffer) {
+      e.preventDefault();
+      togglePlay();
+    }
+  });
+
+  els.btnExport.addEventListener('click', doExport);
+
+  async function doExport() {
+    if (!state.buffer) return;
+    const buf = state.buffer, sr = buf.sampleRate;
+    const fmt = els.expFormat.value, what = els.expWhat.value;
+    const base = safeName(els.expName.value || state.name);
+    const first = clampInt(els.firstKey.value, 0, 127, 36);
+    const slices = getSlices();
+    const whole = { start: 0, end: buf.length };
+    const chans = (s) => Exporters.sliceChannels(buf, s.start, s.end);
+    const pad = (i) => String(i + 1).padStart(2, '0');
+
+    if (what === 'slices' && slices.length > 128 - first) {
+      setStatus(`Too many slices (${slices.length}) for MIDI keys starting at ${first}. Max is ${128 - first}.`, true);
+      return;
+    }
+
+    const parts = what === 'loop'
+      ? [{ ...whole, key: 60, lo: 0, hi: 127, label: base, file: base + '.wav' }]
+      : slices.map((s, i) => ({
+          ...s, key: first + i, lo: first + i, hi: first + i,
+          label: `${base}_${pad(i)}`, file: `${base}_${pad(i)}.wav`
+        }));
+
+    setStatus('Exporting ...');
+    try {
+      let out = null;
+      if (fmt === 'wav') {
+        if (what === 'loop') {
+          out = await api.saveFile({
+            defaultName: base + '.wav',
+            filters: [{ name: 'WAV audio', extensions: ['wav'] }],
+            data: Exporters.encodeWav(chans(whole), sr)
+          });
+        } else {
+          const files = parts.map((p) => ({ name: p.file, data: Exporters.encodeWav(chans(p), sr) }));
+          out = await api.saveFolder({ folderName: base + '_slices', files });
+        }
+      } else if (fmt === 'sfz') {
+        const files = parts.map((p) => ({ name: 'Samples/' + p.file, data: Exporters.encodeWav(chans(p), sr) }));
+        files.push({ name: base + '.sfz', data: new TextEncoder().encode(Exporters.buildSfz(base, parts)) });
+        out = await api.saveFolder({ folderName: base + '_SFZ', files });
+      } else if (fmt === 'sf2') {
+        const zones = parts.map((p) => ({
+          name: p.label.slice(0, 19), data: state.mono.subarray(p.start, p.end),
+          rate: sr, key: p.key, lo: p.lo, hi: p.hi
+        }));
+        out = await api.saveFile({
+          defaultName: base + '.sf2',
+          filters: [{ name: 'SoundFont 2', extensions: ['sf2'] }],
+          data: Exporters.buildSf2(base, zones)
+        });
+      }
+      setStatus(out ? 'Exported to: ' + out : 'Export cancelled.');
+    } catch (err) {
+      setStatus('Export failed: ' + err.message, true);
+    }
+  }
+
+  els.keyName.textContent = noteName(36);
+  draw();
+})();
+</script>
+</body>
+</html>
